@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """School assistant: deadline alarm, exam countdown, inbox digest and grade tracker.
 Only reads from Moodle and the mailbox. Sends messages only to your own Discord channel."""
-import argparse, base64, email, email.policy, fcntl, getpass, hashlib, html, imaplib, json, os, re
+import argparse, base64, email, email.policy, fcntl, functools, getpass, hashlib, html, imaplib, json, os, re
 import secrets, shutil, socket, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request
 import time as clock, webbrowser
 from datetime import datetime, time, timedelta
@@ -13,6 +13,7 @@ TZ = ZoneInfo("Europe/Paris")
 CFG = json.loads((HERE / "config.json").read_text())
 EXAMS = HERE / "exams.json"  # personal, not in Git; see exams.example.json
 CFG["exams"] = json.loads(EXAMS.read_text()) if EXAMS.exists() else []
+TASKS = HERE / "tasks.json"  # work Moodle has no deadline for; also personal
 STATE = HERE / "data" / "state.json"
 MONTHS = "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split()
 
@@ -26,18 +27,72 @@ class Refused(Problem):
 
 
 # ---------- secrets, state, delivery ----------
-def secret(name):
+# KDE's store is asked by its own name first: if GNOME's starts too, only one gets the shared name.
+STORES = ("org.kde.secretservicecompat", "org.freedesktop.secrets")
+SECRETS = "/org/freedesktop/secrets"
+
+
+@functools.cache
+def bus():
+    """One shared connection: a store forgets its session when the connection closes."""
+    from gi.repository import Gio
+    return Gio.bus_get_sync(Gio.BusType.SESSION)
+
+
+def dbus(dest, path, method, signature=None, *args):
+    """Call a password store. Never starts one: at boot, before login, that could start the
+    wrong store and block the one holding the keys."""
+    from gi.repository import Gio, GLib
+    iface, name = method.rsplit(".", 1)
     try:
-        r = subprocess.run(["secret-tool", "lookup", "app", "school-assistant", "key", name],
-                           capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return r.stdout.strip() or None
+        return bus().call_sync(
+            dest, path, iface, name, GLib.Variant(signature, args) if signature else None, None,
+            Gio.DBusCallFlags.NO_AUTO_START, 15000, None).unpack()
+    except GLib.Error:
+        raise Problem("The password store did not answer") from None
+
+
+def stores():
+    try:
+        return [d for d in STORES if dbus("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                          "org.freedesktop.DBus.NameHasOwner", "(s)", d)[0]]
+    except Problem:
+        return []
+
+
+def open_session(dest):
+    from gi.repository import GLib
+    return dbus(dest, SECRETS, "org.freedesktop.Secret.Service.OpenSession", "(sv)", "plain",
+                GLib.Variant("s", ""))[1]
+
+
+def secret(name):
+    for dest in stores():
+        try:
+            found = dbus(dest, SECRETS, "org.freedesktop.Secret.Service.SearchItems", "(a{ss})",
+                         {"app": "school-assistant", "key": name})[0]
+            if found:
+                value = dbus(dest, found[0], "org.freedesktop.Secret.Item.GetSecret", "(o)",
+                             open_session(dest))[0][2]
+                return bytes(value).decode().strip() or None
+        except Problem:
+            continue
+    return None
 
 
 def store(name, value):
-    subprocess.run(["secret-tool", "store", "--label", f"School assistant: {name}", "app",
-                    "school-assistant", "key", name], input=value, text=True, check=True)
+    from gi.repository import GLib
+    dest = next(iter(stores()), None)
+    if not dest:
+        raise Problem("No password store is running. Log in to the desktop first")
+    where = dbus(dest, SECRETS, "org.freedesktop.Secret.Service.ReadAlias", "(s)", "default")[0]
+    item = "org.freedesktop.Secret.Item."
+    dbus(dest, where, "org.freedesktop.Secret.Collection.CreateItem", "(a{sv}(oayays)b)",
+         {item + "Label": GLib.Variant("s", f"School assistant: {name}"),
+          item + "Attributes": GLib.Variant("a{ss}", {"app": "school-assistant", "key": name})},
+         (open_session(dest), b"", value.encode(), "text/plain"), True)
+    if secret(name) != value:
+        raise Problem("The password store did not save the key. Is it locked?")
 
 
 def load_state():
@@ -171,10 +226,31 @@ def parse_ics(text, now):
     return found
 
 
+def own_tasks(now):
+    """Tasks from tasks.json that aren't handed in. moodle_id is the number in the assignment's link."""
+    tasks = json.loads(TASKS.read_text()) if TASKS.exists() else []
+    ids = {}
+    if any(t.get("moodle_id") for t in tasks) and secret("moodle_token"):
+        ids = {a["cmid"]: a["id"] for c in moodle("mod_assign_get_assignments")["courses"]
+               for a in c["assignments"]}
+    found = []
+    for t in tasks:
+        due = datetime.fromisoformat(t["due"]).replace(tzinfo=TZ)
+        checked = t.get("moodle_id") in ids
+        if checked:
+            last = moodle("mod_assign_get_submission_status", assignid=ids[t["moodle_id"]]).get("lastattempt", {})
+            if "submitted" in ((last.get(k) or {}).get("status") for k in ("submission", "teamsubmission")):
+                continue
+        if due > now or (checked and now - due < timedelta(days=14)):
+            found.append({"id": f"task-{t['course']}-{t['title']}", "due": due, "tracked": checked,
+                          "title": f"{t['course']}: {t['title']}", "course": "", "steps": t["steps"]})
+    return found
+
+
 # ---------- 1. missed-work alarm ----------
 def deadlines(state, now):
     found = moodle_deadlines(now) if secret("moodle_token") else calendar_deadlines(now)
-    return merge(found, state, now)
+    return merge(found + own_tasks(now), state, now)
 
 
 def merge(found, state, now):
@@ -189,7 +265,7 @@ def merge(found, state, now):
 def left(due, now):
     hours = (due - now).total_seconds() / 3600
     if hours < 0:
-        return "overdue"
+        return "already, it is overdue"
     return f"in {round(hours)} h" if hours < 36 else f"in {round(hours / 24)} days"
 
 
@@ -467,8 +543,8 @@ def warn_once(state, now, name, problem):
     return f"⚠️ {name}: {problem}."
 
 
-def morning(state, now, send):
-    parts, changes = ["☀️ **Good morning**", *countdown(state, now)], {}
+def morning(state, now, send, title="☀️ **Good morning**"):
+    parts, changes = [title, *countdown(state, now)], {}
     if secret("mail_password") and state.get("mail_refused") != now.date().isoformat():
         try:
             lines, changes = digest(state, now)
@@ -476,15 +552,20 @@ def morning(state, now, send):
         except Problem as e:
             parts += ["", f"📬 {e}."]
     try:
-        soon = [d for d in deadlines({**state, **changes}, now)
-                if timedelta(0) < d["due"] - now <= timedelta(days=14)]
+        items = deadlines({**state, **changes}, now)
+        for d in items:
+            if d.get("steps"):
+                parts += ["", f"📁 **{d['title']}**, due {left(d['due'], now)} ({when(d['due'])})"]
+                parts += [f"• {x}" for x in d["steps"]]
+        soon = [d for d in items if timedelta(0) < d["due"] - now <= timedelta(days=14)]
         parts += ["", "⏰ **Due in the next 14 days**"]
         parts += [f"• {d['title']}: {when(d['due'])}" for d in soon[:10]] or ["Nothing found."]
     except Problem as e:
         parts += ["", f"⏰ Deadlines not checked: {e}."]
     send("\n".join(parts))
     state.update(changes)
-    state["morning"] = now.date().isoformat()
+    if now.time() >= time.fromisoformat(CFG["morning_time"]):  # a login at 1:00 doesn't replace it
+        state["morning"] = now.date().isoformat()
 
 
 def evening(state, now, send):
@@ -531,9 +612,13 @@ def watch(state, now, send):
     state["watched"] = now.isoformat()
 
 
-def tick(now, send=discord, force=False):
-    if not force and now.time() < time.fromisoformat(CFG["morning_time"]):
+def tick(now, send=discord, force=False, login=False):
+    """Send whatever is due. A login always gets a message, even at night."""
+    late = now.time() >= time.fromisoformat(CFG["evening_time"])
+    if not (force or login) and now.time() < time.fromisoformat(CFG["morning_time"]):
         return  # quiet at night
+    if send is discord and not stores():
+        return print("Waiting for you to log in.")
     state = load_state()
     if send is discord and not secret("discord"):
         if warn_once(state, now, "Keys", "missing"):
@@ -547,15 +632,32 @@ def tick(now, send=discord, force=False):
     if force or not last or now - datetime.fromisoformat(last) >= timedelta(minutes=55):
         watch(state, now, send)  # first, so the morning message has up-to-date targets
         save_state(state)
-    if force or (state.get("morning") != now.date().isoformat()
+    if login and not late:
+        first = state.get("morning") != now.date().isoformat()
+        early = now.time() < time.fromisoformat(CFG["morning_time"])
+        morning(state, now, send, *([] if first and not early else ["👋 **Welcome back**"]))
+        save_state(state)
+    elif force or (state.get("morning") != now.date().isoformat()
                  and time.fromisoformat(CFG["morning_time"]) <= now.time()
                  < time.fromisoformat(CFG["evening_time"])):
         morning(state, now, send)
         save_state(state)
-    if force or (state.get("evening") != now.date().isoformat()
-                 and now.time() >= time.fromisoformat(CFG["evening_time"])):
+    if force or (late and (login or state.get("evening") != now.date().isoformat())):
         evening(state, now, send)
         save_state(state)
+
+
+def wait_until_ready(limit=120):
+    """Right after login, give the password store and the network time to come up."""
+    end = clock.monotonic() + limit
+    while clock.monotonic() < end:
+        if secret("discord"):
+            try:
+                socket.create_connection(("discord.com", 443), 5).close()
+                return
+            except OSError:
+                pass
+        clock.sleep(3)
 
 
 def install():
@@ -567,7 +669,13 @@ def install():
     (units / "school-assistant.timer").write_text(
         "[Unit]\nDescription=Run the school assistant every 15 minutes\n\n[Timer]\n"
         "OnCalendar=*:0/15\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n")
+    (units / "school-assistant-login.service").write_text(
+        "[Unit]\nDescription=School assistant message at login\nAfter=graphical-session.target\n\n"
+        "[Service]\nType=oneshot\nTimeoutStartSec=600\n"
+        f'ExecStart="{sys.executable}" "{HERE / "school.py"}" login\n\n'
+        "[Install]\nWantedBy=graphical-session.target\n")
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "--user", "enable", "school-assistant-login.service"], check=True)
     subprocess.run(["systemctl", "--user", "enable", "--now", "school-assistant.timer"], check=True)
 
 
@@ -730,10 +838,11 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     for name, text in {"setup": "connect accounts and start", "mail": "connect only the school mail",
                        "tick": "what the timer runs",
+                       "login": "what runs when you log in",
                        "preview": "print today's messages; sends and saves nothing",
                        "test": "send everything to Discord now",
                        "calendar": "write exams.ics from exams.json",
-                       "list": "show deadlines", "stop": "turn the timer off"}.items():
+                       "list": "show deadlines", "stop": "turn all messages off"}.items():
         sub.add_parser(name, help=text)
     sub.add_parser("link").add_argument("url")  # used by the Moodle sign-in
     s = sub.add_parser("done", help="stop reminders for a deadline")
@@ -750,7 +859,8 @@ def main():
             write_calendar()
             return print("Wrote exams.ics")
         if a.cmd == "stop":
-            subprocess.run(["systemctl", "--user", "disable", "--now", "school-assistant.timer"], check=True)
+            subprocess.run(["systemctl", "--user", "disable", "--now", "school-assistant.timer",
+                            "school-assistant-login.service"], check=True)
             return None
         if a.cmd == "preview":
             state = load_state()
@@ -758,11 +868,14 @@ def main():
             morning(state, now, print)
             print("-" * 40)
             return evening(state, now, print)
+        if a.cmd == "login":
+            wait_until_ready()
+            now = datetime.now(TZ)
         STATE.parent.mkdir(mode=0o700, exist_ok=True)
         with open(STATE.parent / "lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if a.cmd in ("tick", "test"):
-                return tick(now, force=a.cmd == "test")
+            if a.cmd in ("tick", "test", "login"):
+                return tick(now, force=a.cmd == "test", login=a.cmd == "login")
             state = load_state()
             items = deadlines(state, now)
             if a.cmd == "list":

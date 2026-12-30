@@ -7,6 +7,7 @@ from urllib.parse import parse_qs
 import school as s
 
 NOW = datetime(2027, 1, 4, 9, 0, tzinfo=s.TZ)
+s.TASKS = Path("/nonexistent")
 s.CFG["exams"] = [{"name": "Réseaux", "code": "UL3IN033", "start": "2027-01-07T11:00",
                    "end": "2027-01-07T13:00", "need": 10}]
 # made-up marks
@@ -113,6 +114,57 @@ class Tests(unittest.TestCase):
                "<style>x{}</style><p>Rendre le <b>6 janvier</b></p>").encode()
         m = s.read_mail(raw)
         self.assertEqual((m["subject"], m["text"]), ("Délai", "Rendre le 6 janvier"))
+
+    def test_own_tasks_disappear_once_submitted(self):
+        status = {"value": "new"}
+
+        def moodle(f, **k):
+            if f == "mod_assign_get_assignments":
+                return {"courses": [{"assignments": [{"id": 1, "cmid": 50}]}]}
+            return {"lastattempt": {"submission": {"status": status["value"]}}}
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(s, "TASKS", Path(t, "t.json")), \
+             mock.patch.object(s, "moodle", moodle), mock.patch.object(s, "secret", lambda k: k == "moodle_token"), \
+             mock.patch.object(s, "moodle_deadlines", return_value=[]):
+            s.TASKS.write_text(json.dumps([{"course": "OIP", "title": "File", "due": "2027-01-05T23:59",
+                                            "moodle_id": 50, "steps": ["Write CV"]}]))
+            sent = []
+            s.morning({}, NOW, sent.append)
+            self.assertIn("**OIP: File**, due in 2 days", sent[0])
+            self.assertIn("• Write CV", sent[0])
+            self.assertEqual(len(s.alarms(s.deadlines({}, NOW), {}, NOW)[0]), 1)
+            self.assertEqual(len(s.own_tasks(NOW + timedelta(days=3))), 1)  # late and not handed in
+            status["value"] = "submitted"
+            self.assertEqual(s.own_tasks(NOW), [])
+
+    def test_login_message(self):
+        def titles(state, now, **k):
+            sent = []
+            with mock.patch.object(s, "load_state", return_value=state), mock.patch.object(s, "save_state"), \
+                 mock.patch.object(s, "secret", return_value=None):
+                s.tick(now, sent.append, **k)
+            return [t.split("**")[1] for t in sent if t[0] in "☀👋🌙"]
+        state, day = {}, NOW.replace(hour=1)
+        self.assertEqual(titles(state, day, login=True), ["Welcome back"])
+        self.assertEqual(titles(state, day.replace(hour=8)), ["Good morning"])  # still comes at 8:00
+        self.assertEqual(titles(state, day.replace(hour=12), login=True), ["Welcome back"])
+        self.assertEqual(titles(state, day.replace(hour=13)), [])
+        self.assertEqual(titles(state, day.replace(hour=22), login=True), ["Good evening"])
+        self.assertEqual(titles(state, day.replace(hour=23)), [])
+        self.assertEqual(titles({}, day.replace(hour=12), login=True), ["Good morning"])
+
+    def test_waits_for_login(self):
+        with mock.patch.object(s, "stores", return_value=[]), mock.patch.object(s, "load_state") as state:
+            self.assertIsNone(s.secret("discord"))
+            s.tick(NOW)
+            state.assert_not_called()
+
+    def test_finds_keys_in_either_store(self):
+        def dbus(dest, path, method, *a):
+            if method.endswith("SearchItems"):
+                return ([], []) if dest == s.STORES[0] else (["/item"], [])
+            return ("", "/session") if method.endswith("OpenSession") else (("/session", b"", b"key", ""),)
+        with mock.patch.object(s, "stores", return_value=list(s.STORES)), mock.patch.object(s, "dbus", dbus):
+            self.assertEqual(s.secret("discord"), "key")
 
     def test_every_new_mail_is_announced_once(self):
         box = mock.MagicMock()

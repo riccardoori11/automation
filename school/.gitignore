@@ -1,5 +1,6 @@
 data/
 __pycache__/
 exams.json
+tasks.json
 exams.ics
 plan.md
