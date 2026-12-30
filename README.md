@@ -28,3 +28,19 @@ The pass-mark rules in `school.py` are for two specific courses; other courses o
 
 Keys are kept in the system keyring, never in these files. Needs PyGObject, `xdg-mime` and a
 systemd user session. The optional email digest also needs the `claude` command.
+
+### Opportunities page
+
+`school/opportunities.py` reads new school mail every hour and adds internships, student jobs, associations,
+scholarships and competitions to one page on this computer, with a link to each email.
+
+```bash
+python3 school/opportunities.py open    # show the page
+python3 school/opportunities.py update  # read new mail now
+python3 school/opportunities.py start   # turn the hourly update on
+python3 school/opportunities.py stop    # turn it off
+python3 school/test_opportunities.py    # run the tests
+```
+
+It uses the school mail login from `school.py mail` and sends the text of new emails to Claude (the `claude`
+command) to sort them. It never changes the mailbox. The page and its data are in `school/data/`, not in Git.

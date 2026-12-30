@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CV opportunities 2027</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#111,#f3f4f6);--mute:light-dark(#555,#b4bac4);--line:light-dark(#d9d9d9,#343a45);--blue:light-dark(#0a5cff,#5b93ff);--red:light-dark(#d81f18,#ff6a62);--amber:#ffb400}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+header,main,footer{padding:clamp(24px,4vw,52px) max(5vw,16px)}
+header>*,main>*,footer>*{max-width:1240px;margin-inline:auto}main>p,footer>p{max-width:1240px}
+header{background:#0a5cff;color:#fff}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.05;margin-block:0 12px;text-wrap:balance}
+h2{font-size:28px;line-height:1.15;margin-block:0 16px}h3{font-size:23px;line-height:1.2;margin:0}
+p{margin-block:0 12px;max-width:70ch}header p{margin-inline:auto;max-width:1240px}
+a{color:var(--blue);overflow-wrap:anywhere}
+.chart{background:var(--bg);color:var(--ink);padding:18px clamp(12px,2vw,26px) 20px;margin-top:24px}
+.axis,.row{display:grid;grid-template-columns:190px minmax(0,1fr);gap:16px;align-items:center}
+.months{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));font-size:13px;color:var(--mute)}
+.row{border-top:1px solid var(--line);min-height:50px}.row b{line-height:1.2}
+.track{position:relative;height:34px}
+.track i{position:absolute;top:11px;height:12px;border-radius:6px;background:var(--c)}
+.track i.stop{width:18px!important;height:18px;top:8px;border-radius:50%;margin-left:-9px;background:var(--bg);border:5px solid var(--c)}
+.track u{position:absolute;top:-8px;bottom:-8px;width:2px;background:var(--red)}
+.key{font-size:14px;color:var(--mute);margin:12px 0 0}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+button,input{font:600 16px Figtree,system-ui,sans-serif;min-height:44px;border:2px solid var(--line);border-radius:22px;padding:0 16px;background:var(--bg);color:var(--ink)}
+button{cursor:pointer}button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+input{flex:1 1 200px;font-weight:400}:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+article{display:grid;grid-template-columns:230px minmax(0,1fr);gap:12px 32px;padding-block:28px;border-top:4px solid var(--ink)}
+.when strong{display:block;font-size:30px;line-height:1.1;font-weight:800}.when span{color:var(--mute)}
+.tag{font-weight:600;color:var(--blue)}.tag.Closed{color:var(--mute)}
+dl{display:grid;grid-template-columns:130px minmax(0,1fr);gap:6px 16px;margin:14px 0}dt{color:var(--mute)}dd{margin:0;max-width:70ch}
+.note{font-weight:600}.src{font-size:14px;color:var(--mute);margin:0}
+.warn a{color:#fff}.warn{background:light-dark(#d81f18,#8f1611);color:#fff;padding:24px clamp(16px,3vw,32px);margin-block:28px}
+footer{border-top:1px solid var(--line);color:var(--mute);font-size:15px}
+@media(max-width:700px){.axis,.row{grid-template-columns:minmax(0,1fr);gap:2px}.row{padding-top:10px}.track u{top:0;bottom:0}article{grid-template-columns:minmax(0,1fr)}dl{grid-template-columns:minmax(0,1fr);gap:0}dd{margin-bottom:8px}}
+</style></head><body>
+<header><h1>CV opportunities and their deadlines</h1>
+<p id="lead"></p>
+<div class="chart"><div class="axis"><span></span><div class="months" id="months"></div></div><div id="rows"></div>
+<p class="key">Solid bar: applications. Faded bar: the placement itself. Ring: last year's date, not confirmed for 2027. Red line: today.</p></div></header>
+<main><h2>Every opportunity</h2><div class="tools" id="tools"><input id="q" type="search" placeholder="Search, e.g. research" aria-label="Search opportunities"></div>
+<p id="count" aria-live="polite"></p><div id="list"></div>
+<section class="warn" id="warn" hidden><h2>Suspicious emails to avoid</h2><div id="bad"></div><p>Don't reply. Forward them to abuse@sorbonne-universite.fr.</p></section><div id="unread"></div></main>
+<footer><p>Entries marked “Added automatically” were read from an email by Claude and may contain mistakes. Check the original email or official page before applying. Email links open Zimbra: sign in there first. If one doesn't open the right message, search Zimbra for the subject shown.</p></footer>
+<script type="application/json" id="data">__DATA__</script>
+<script>{
+const $=i=>document.getElementById(i),X=JSON.parse($('data').textContent),items=X.items,now=new Date();
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const A=new Date(now.getFullYear(),now.getMonth()-1,1),Z=new Date(A.getFullYear(),A.getMonth()+11,1),dt=v=>v?new Date(v.length<11?v+'T00:00':v):null;
+const pc=d=>Math.max(0,Math.min(100,(d-A)/(Z-A)*100)),day=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'long'});
+$('months').innerHTML=Array.from({length:11},(_,i)=>`<span>${new Date(A.getFullYear(),A.getMonth()+i,1).toLocaleDateString('en-GB',{month:'short'})}</span>`).join('');
+for(const o of items){o.e=dt(o.deadline);if(o.e&&o.e<now&&o.status==='Open or check')o.status='Closed'}
+const mail=m=>`<a href="${esc(X.webmail+m.uid)}" target="_blank" rel="noopener noreferrer">${esc(m.subject||'(no subject)')}</a>, ${esc(day(dt(m.date)))} ${dt(m.date).getFullYear()}`;
+const seen=(a,b)=>a&&b&&b>A&&a<Z,cols=['--blue','--red','--amber','--ink'];
+const lines=items.map(o=>{const e=o.e,r=[];if(e){const a=dt(o.opens)||dt(o.found)||new Date(e-12096e5);if(seen(a,e))r.push([a,e,''])}
+const a=dt(o.starts),b=dt(o.ends)||a;if(seen(a,b))r.push([a,b,';opacity:.4']);const x=dt(o.expected);return{o,r,x:x>A&&x<Z?x:null,k:e||x||a}}).filter(l=>l.r.length||l.x).sort((a,b)=>a.k-b.k);
+$('rows').innerHTML=lines.map(({o,r,x},i)=>`<div class="row" style="--c:var(${cols[i%4]})"><b>${esc(o.short||o.name)}</b><div class="track"><u style="left:${pc(now)}%"></u>${r.map(([a,b,s])=>`<i style="left:${pc(a)}%;width:max(12px,${pc(b)-pc(a)}%)${s}"></i>`).join('')}${x?`<i class="stop" style="left:${pc(x)}%"></i>`:''}</div></div>`).join('');
+const next=items.filter(o=>o.e>now&&o.status==='Open or check').sort((a,b)=>a.e-b.e)[0],chk=dt(X.checked);
+$('lead').textContent=(next?`Next deadline: ${next.name}, ${day(next.e)}. `:'No confirmed deadlines ahead. ')+(chk?`School mail last checked ${day(chk)} at ${chk.toTimeString().slice(0,5)}.`:'')+(X.problem?` Last update failed: ${X.problem}`:'');
+let cur='All';const names=['All','Open or check','Later','Closed'];
+$('q').insertAdjacentHTML('beforebegin',names.map(n=>`<button type="button" aria-pressed="${n===cur}">${n}</button>`).join(''));
+const draw=()=>{const q=$('q').value.trim().toLowerCase(),r=items.filter(o=>(cur==='All'||o.status===cur)&&JSON.stringify(o).toLowerCase().includes(q)).sort((a,b)=>names.indexOf(a.status)-names.indexOf(b.status)||(b.found||'').localeCompare(a.found||''));
+$('count').textContent=r.length?`${r.length} of ${items.length} shown`:'Nothing matches. Try another word or choose All.';
+$('list').innerHTML=r.map(o=>{const d=o.e>now?Math.ceil((o.e-now)/864e5):0;return `<article><div class="when"><strong>${esc(o.when)}</strong><span>${esc(o.sub)}</span>${d?`<div class="note">${d} day${d>1?'s':''} left</div>`:''}</div><div><span class="tag ${o.status}">${o.status}${o.found?` · Added automatically ${day(dt(o.found))}`:''}</span><h3>${esc(o.name)}</h3><p>${esc(o.summary)}</p>${o.note?`<p class="note">${esc(o.note)}</p>`:''}${(o.updates||[]).map(u=>`<p class="note">Update, ${day(dt(u.date))}: ${esc(u.text)} <span class="src">(${esc(u.source)})</span></p>`).join('')}<dl>${Object.entries(o.details||{}).map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>${o.links?.length?`<p>${o.links.filter(l=>l[1].startsWith('https://')).map(([t,u])=>`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`).join(' · ')}</p>`:''}${o.mails?.length?`<p>Open the email: ${o.mails.map(mail).join('; ')}</p>`:''}${o.source?`<p class="src">Source: ${esc(o.source)}</p>`:''}</div></article>`}).join('')};
+$('tools').onclick=e=>{if(e.target.tagName!=='BUTTON')return;cur=e.target.textContent;for(const b of $('tools').querySelectorAll('button'))b.setAttribute('aria-pressed',b===e.target);draw()};
+$('q').oninput=draw;draw();
+if(X.suspicious?.length){$('warn').hidden=false;$('bad').innerHTML=X.suspicious.slice(-10).reverse().map(b=>`<p>${mail(b)}, from ${esc(b.from)}. ${esc(b.reason)}</p>`).join('')}
+if(X.unread?.length)$('unread').innerHTML='<h2>Emails to read yourself</h2><p>These could not be read automatically.</p>'+X.unread.slice(-10).map(u=>`<p>${mail(u)}</p>`).join('');
+addEventListener('focus',()=>{if(Date.now()-now>6e5&&!$('q').value)location.reload()});
+}</script></body></html>
