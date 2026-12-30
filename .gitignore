@@ -1,0 +1,4 @@
+budget/
+data/
+__pycache__/
+*.env

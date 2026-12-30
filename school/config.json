@@ -1,0 +1,11 @@
+{
+  "morning_time": "08:00",
+  "evening_time": "21:00",
+  "warn_days": [
+    7,
+    2,
+    1
+  ],
+  "moodle": "https://moodle-sciences-26.sorbonne-universite.fr",
+  "mail_server": "zcs.sorbonne-universite.fr"
+}
